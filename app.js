@@ -16,10 +16,9 @@ admin.initializeApp({
 
 const app = express();
 
-// ⚙️ إعداد socket.io
 const http = require('http');
 const { Server } = require('socket.io');
-const { setupSocket } = require('./socket/socketHandler'); // 👈 استدعاء ملفات السوكيت
+const { setupSocket } = require('./socket/socketHandler'); 
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -29,9 +28,8 @@ const io = new Server(server, {
   },
 });
 setupSocket(io);
-app.set('io', io); // جعل io متاح من داخل الـ controllers
+app.set('io', io); 
 
-// ⚙️ Middleware و إعدادات Express
 app.use(cors({
   origin: ['https://localhost:3000', 'https://your-flutter-app-domain.com'],
   methods: ['GET', 'POST', 'PUT', 'DELETE'],
@@ -58,17 +56,13 @@ const Phone = require('./models/device');
 const defineAssociations = require('./models/associations');
 defineAssociations();
 
-// 🛣️ الراوترات
 app.use(require('./routes/auth'));
 app.use(require('./routes/admin'));
 
-// 🧯 مسار غير موجود
 app.use((req, res) => {
-  console.log(`🚫 Route not found: ${req.method} ${req.url}`);
   res.status(404).send('Not Found');
 });
 
-// 🚀 تشغيل السيرفر
 sequelize.sync()
   .then(() => {
     server.listen(3001, '0.0.0.0', () => {
@@ -76,5 +70,5 @@ sequelize.sync()
     });
   })
   .catch(err => {
-    console.error('❌ Database sync error:', err);
+    console.error(' Database sync error:', err);
   });

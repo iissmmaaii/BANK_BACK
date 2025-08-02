@@ -1,4 +1,3 @@
-// models/phone.js
 const { DataTypes } = require('sequelize');
 const sequelize = require('../util/database');
 

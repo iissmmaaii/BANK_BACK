@@ -10,7 +10,7 @@ const Passkey = sequelize.define('passkey', {
   },
 
   publicKey: {
-    type: DataTypes.TEXT  // ← الحل: بدّلنا STRING بـ TEXT
+    type: DataTypes.TEXT  
   }
 
 }, {

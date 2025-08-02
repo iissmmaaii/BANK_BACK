@@ -11,66 +11,100 @@ const Phone = require('../models/device');
 const { generateCardNumber } = require('../util/cardHelper');
 const crypto = require('crypto');
 require('dotenv').config();
+exports.signup = async (req, res) => {
+  const transaction = await sequelize.transaction();
+  try {
+    const { username, email, phoneNumber, publicKey } = req.body;
 
-exports.signup = async (req, res, next) => {
-    const transaction = await sequelize.transaction();
-    try {
-        const { username, email, phoneNumber, publicKey } = req.body;
-        if (!username || !email || !phoneNumber || !publicKey) {
-            await transaction.rollback();
-            return res.status(400).json({ error: 'Missing required fields' });
-        }
-
-        // Validate public key format (basic check for PEM)
-        if (!publicKey.includes('-----BEGIN PUBLIC KEY-----')) {
-            await transaction.rollback();
-            return res.status(400).json({ error: 'Invalid public key format' });
-        }
-
-        const user = await User.create({
-            userName: username,
-            Email: email,
-            phoneNumber: phoneNumber
-        }, { transaction });
-
-        await user.createAccount({ balance: 0 }, { transaction });
-
-        const defaultRole = await Role.findOne({
-            where: { roleName: 'user' },
-            transaction
-        });
-
-        if (!defaultRole) {
-            await transaction.rollback();
-            return res.status(500).json({ error: 'Default role missing' });
-        }
-
-        await user.addRole(defaultRole, { transaction });
-
-        await user.createCard({
-            cardNumber: await generateCardNumber()
-        }, { transaction });
-
-        await Passkey.create({
-            publicKey: publicKey, // Store PEM directly
-            userId: user.userId,
-        }, { transaction });
-
-        await transaction.commit();
-
-        res.status(201).json({ 
-            success: true,
-            user: {
-                id: user.userId,
-                username: user.userName,
-                email: user.Email
-            }
-        });
-    } catch (error) {
-        await transaction.rollback();
-        console.error('Signup error:', error);
-        res.status(500).json({ error: 'Internal server error' });
+    if (!username || !email || !phoneNumber || !publicKey) {
+      await transaction.rollback();
+      return res.status(400).json({ error: 'Missing required fields' });
     }
+
+    if (!publicKey.includes('-----BEGIN PUBLIC KEY-----')) {
+      await transaction.rollback();
+      return res.status(400).json({ error: 'Invalid public key format' });
+    }
+
+    let existingEmail = await User.findOne({
+      where: { Email: email },
+      transaction,
+    });
+
+    if (existingEmail) {
+      await transaction.rollback();
+      return res.status(400).json({ error: 'Email already in use' });
+    }
+
+    let existingPhone = await User.findOne({
+      where: { phoneNumber: phoneNumber },
+      transaction,
+    });
+
+    if (existingPhone) {
+      await transaction.rollback();
+      return res.status(400).json({ error: 'Phone number already in use' });
+    }
+
+    const user = await User.create(
+      {
+        userName: username,
+        Email: email,
+        phoneNumber: phoneNumber,
+      },
+      { transaction }
+    );
+
+    const account = await user.createAccount({ balance: 0 }, { transaction });
+
+    const defaultRole = await Role.findOne({
+      where: { roleName: 'user' },
+      transaction,
+    });
+
+    if (!defaultRole) {
+      await transaction.rollback();
+      return res.status(500).json({ error: 'Default role missing' });
+    }
+
+    await user.addRole(defaultRole, { transaction });
+
+    await user.createCard(
+      {
+        cardNumber: await generateCardNumber(),
+        accountId: account.accountId,
+      },
+      { transaction }
+    );
+
+    await Passkey.create(
+      {
+        publicKey: publicKey,
+        userId: user.userId,
+      },
+      { transaction }
+    );
+
+    await transaction.commit();
+
+    return res.status(201).json({
+      success: true,
+      user: {
+        id: user.userId,
+        username: user.userName,
+        email: user.Email
+      }
+    });
+
+  } catch (error) {
+    if (!transaction.finished) {
+      await transaction.rollback();
+    }
+
+    console.error('Signup error:', error);
+
+    return res.status(500).json({ error: 'Internal server error' });
+  }
 };
 
 exports.loginStart = async (req, res) => {
@@ -131,7 +165,6 @@ exports.loginFinish = async (req, res) => {
             return res.status(400).json({ error: 'No passkey registered for this user' });
         }
 
-        // Check challenge timeout (e.g., 5 minutes)
         if (!user.challengeCreatedAt || !user.currentChallenge) {
             return res.status(400).json({ error: 'No valid challenge found' });
         }
@@ -142,15 +175,11 @@ exports.loginFinish = async (req, res) => {
             return res.status(400).json({ error: 'Challenge expired' });
         }
 
-        // Debug: Print challenge and signature for verification
-        console.log('Challenge in Backend:', user.currentChallenge);
-        console.log('Received Signature:', signature);
-
         const verifier = crypto.createVerify('RSA-SHA256');
-        verifier.update(user.currentChallenge); // Use as Base64 URL-safe string
+        verifier.update(user.currentChallenge);
 
         const isValid = verifier.verify(
-            passkey.publicKey, // Use PEM directly
+            passkey.publicKey,
             signature,
             'base64'
         );
@@ -160,23 +189,24 @@ exports.loginFinish = async (req, res) => {
         }
 
         await user.update({ currentChallenge: null, challengeCreatedAt: null });
-        console.log('hello this is device token');
-        console.log(deviceToken)
+
+        console.log('📱 Device token received:', deviceToken);
 
         if (deviceToken) {
-            await Phone.upsert({
-                userId: user.userId,
-                deviceToken: deviceToken
-            }, {
-                conflictFields: ['userId']
-            });
+            const existingPhone = await Phone.findOne({ where: { userId: user.userId } });
+
+            if (existingPhone) {
+                await existingPhone.update({ deviceToken });
+            } else {
+                await Phone.create({ userId: user.userId, deviceToken });
+            }
         }
 
         const roles = await user.getRoles().then(roles => roles.map(r => r.roleName));
         const token = jwt.sign({
             userId: user.userId,
             roles,
-            exp: Math.floor(Date.now() / 1000) + (60 * 60)
+            exp: Math.floor(Date.now() / 1000) + (60 * 60) 
         }, process.env.JWT_SECRET);
 
         res.json({
@@ -188,11 +218,12 @@ exports.loginFinish = async (req, res) => {
                 email: user.Email
             }
         });
+
     } catch (error) {
-        console.error('Login finish error:', error);
         if (error.name === 'SequelizeUniqueConstraintError') {
             return res.status(400).json({ error: 'Device token already exists' });
         }
         res.status(500).json({ error: 'Internal server error' });
     }
 };
+

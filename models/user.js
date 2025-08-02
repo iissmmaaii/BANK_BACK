@@ -27,7 +27,11 @@ const User = sequelize.define('User', {
     challengeCreatedAt: {
         type: DataTypes.DATE,
         allowNull: true
-    }
+    },
+    totpSecret: {
+    type: DataTypes.STRING,
+    allowNull: true 
+  }
 });
 
 module.exports = User;

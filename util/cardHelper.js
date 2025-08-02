@@ -1,4 +1,3 @@
-// utils/cardHelper.js
 const sequelize = require('../util/database');
 const Card = require('../models/card'); 
 
